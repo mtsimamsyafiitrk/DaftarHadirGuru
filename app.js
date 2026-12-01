@@ -3343,16 +3343,17 @@ function renderMonthlyFor(uid,targetId,canEdit){
   if(canEdit&&editDay&&!isHolidayDate(y,m,editDay)){
     const dd=gdd(uid,y,m,editDay),dow=new Date(y,m,editDay).getDay();
     const isUserView = currentUser && uid===currentUser.id && !currentUser.isAdmin;
-    const hasSchedule = isUserView ? userHasAnySchedule(uid) : true;
+    const schedOn = isUserView || (currentUser?.isAdmin && uid!==currentUser.id);
+    const hasSchedule = schedOn ? userHasAnySchedule(uid) : true;
     const dateKeyEdit = dk(y,m,editDay);
     const incomingSubM = isUserView ? getSubstitution(dateKeyEdit, uid) : null;
     const outgoingSubsM = isUserView ? getSubstitutionsAsSubstitute(dateKeyEdit, uid) : [];
-    const noScheduleWarning = isUserView && !hasSchedule
+    const noScheduleWarning = schedOn && !hasSchedule
       ? `<div style="padding:10px 12px;background:#fef9c3;border:1.5px solid #fde047;border-radius:10px;font-size:12px;font-weight:700;color:#854d0e;margin-bottom:10px">📋 Jadwal belum diatur oleh admin — tidak dapat mengisi</div>`
       : '';
     const btns=SESSIONS.map(s=>{
       const a=dd[s.key];
-      const scheduled = isUserView ? (hasSchedule ? isSessionScheduled(uid,dow,s.key) : false) : true;
+      const scheduled = schedOn ? (hasSchedule ? isSessionScheduled(uid,dow,s.key) : false) : true;
       const takenBySub = incomingSubM && incomingSubM.sessions && incomingSubM.sessions.includes(s.key);
       const ketLock = isUserView ? getKetForSession(dateKeyEdit, uid, s.key) : null;
       const ketLt = ketLock ? getKetType(ketLock.type) : null;
@@ -3427,18 +3428,19 @@ function renderWeeklyFor(uid,targetId,canEdit){
     let body='';
     if(isE&&!isHoliday){
       const isUserView = currentUser && uid===currentUser.id && !currentUser.isAdmin;
-      const hasSchedule = isUserView ? userHasAnySchedule(uid) : true;
+      const schedOn = isUserView || (currentUser?.isAdmin && uid!==currentUser.id);
+    const hasSchedule = schedOn ? userHasAnySchedule(uid) : true;
       const dateKey = dk(y,m,d);
       // Cek apakah ada yang menggantikan guru ini
       const incomingSub = isUserView ? getSubstitution(dateKey, uid) : null;
       // Cek apakah guru ini sedang menggantikan guru lain hari ini
       const outgoingSubs = isUserView ? getSubstitutionsAsSubstitute(dateKey, uid) : [];
-      const noScheduleWarning = isUserView && !hasSchedule
+      const noScheduleWarning = schedOn && !hasSchedule
         ? `<div style="padding:9px 12px;background:#fef9c3;border:1.5px solid #fde047;border-radius:10px;font-size:12px;font-weight:700;color:#854d0e;margin-bottom:8px">📋 Jadwal belum diatur oleh admin</div>`
         : '';
       const btns=SESSIONS.map(s=>{
         const a=dd[s.key];
-        const scheduled = isUserView ? (hasSchedule ? isSessionScheduled(uid,dow,s.key) : false) : true;
+        const scheduled = schedOn ? (hasSchedule ? isSessionScheduled(uid,dow,s.key) : false) : true;
         // Sesi ini sudah diisi oleh pengganti?
         const takenBySub = incomingSub && incomingSub.sessions && incomingSub.sessions.includes(s.key);
         // Sesi ini dikunci keterangan admin?
@@ -3486,20 +3488,21 @@ function renderWeeklyFor(uid,targetId,canEdit){
     const ketTagHdr = ketTc
       ? `<span style="font-size:10px;background:${ketTc.bg};color:${ketTc.color};border:1px solid ${ketTc.color}55;border-radius:6px;padding:1px 6px;font-weight:700">${ketTc.icon} ${ketTc.label} 🔒</span>`
       : '';
-    const dayHasSchedule = isUserView2 ? (userHasAnySchedule(uid) && getUserDaySchedule(uid,dow)!==null) : true;
-    const noScheduleTag = isUserView2 && !userHasAnySchedule(uid)
+    const schedOn2 = isUserView2 || (canEdit && currentUser?.isAdmin && uid!==currentUser.id);
+    const dayHasSchedule = schedOn2 ? (userHasAnySchedule(uid) && getUserDaySchedule(uid,dow)!==null) : true;
+    const noScheduleTag = schedOn2 && !userHasAnySchedule(uid)
       ? `<span style="font-size:10px;background:#fef9c3;color:#92400e;border:1px solid #fde047;border-radius:6px;padding:1px 6px;font-weight:700">📋 Jadwal belum diatur</span>`
-      : (isUserView2 && !dayHasSchedule && !isHoliday)
+      : (schedOn2 && !dayHasSchedule && !isHoliday)
       ? `<span style="font-size:10px;background:#f1f5f9;color:#94a3b8;border:1px solid #e2e8f0;border-radius:6px;padding:1px 6px;font-weight:700">🚫 Tidak terjadwal</span>`
       : '';
-    return`<div class="day-card" style="border-color:${isT?'var(--sage)':isE?'var(--teal)':isBeforeJoin?'#94a3b8':isHoliday?'var(--rose2)':(!dayHasSchedule&&isUserView2&&!isHoliday)?'#e2e8f0':'var(--border)'}">
+    return`<div class="day-card" style="border-color:${isT?'var(--sage)':isE?'var(--teal)':isBeforeJoin?'#94a3b8':isHoliday?'var(--rose2)':(!dayHasSchedule&&schedOn2&&!isHoliday)?'#e2e8f0':'var(--border)'}">
       <div class="day-card-hdr" ${canEdit&&!isBeforeJoin&&!ketFullLockW&&(dayHasSchedule||isHoliday)?`onclick="window.__tglDayW(${d})"`:''}>
-        <div class="day-num-box ${isT?'today':''}" style="${(!dayHasSchedule&&isUserView2&&!isHoliday)?'opacity:0.5':''}">
+        <div class="day-num-box ${isT?'today':''}" style="${(!dayHasSchedule&&schedOn2&&!isHoliday)?'opacity:0.5':''}">
           <div style="font-weight:800;font-size:16px;line-height:1;color:${isT?'#fff':'var(--text)'}">${d}</div>
           <div style="font-size:9px;color:${isT?'rgba(255,255,255,0.8)':'var(--muted)'};font-weight:700">${DS[dow]}</div>
         </div>
         <div style="flex:1">
-          <div style="font-weight:800;font-size:14px;color:${isT?'var(--sage2)':(!dayHasSchedule&&isUserView2&&!isHoliday)?'var(--muted)':'var(--text)'}">${DF[dow]}${isHoliday?` <span style="font-size:11px;background:#fee2e2;color:#dc2626;border:1px solid #fca5a5;border-radius:8px;padding:1px 7px;font-weight:700;margin-left:4px">🌙 Hari Libur</span>`:''} ${isBeforeJoin?` <span style="font-size:11px;background:#f1f5f9;color:#64748b;border:1px solid #cbd5e1;border-radius:8px;padding:1px 7px;font-weight:700;margin-left:4px">🔒 Sebelum Bergabung</span>`:''}</div>
+          <div style="font-weight:800;font-size:14px;color:${isT?'var(--sage2)':(!dayHasSchedule&&schedOn2&&!isHoliday)?'var(--muted)':'var(--text)'}">${DF[dow]}${isHoliday?` <span style="font-size:11px;background:#fee2e2;color:#dc2626;border:1px solid #fca5a5;border-radius:8px;padding:1px 7px;font-weight:700;margin-left:4px">🌙 Hari Libur</span>`:''} ${isBeforeJoin?` <span style="font-size:11px;background:#f1f5f9;color:#64748b;border:1px solid #cbd5e1;border-radius:8px;padding:1px 7px;font-weight:700;margin-left:4px">🔒 Sebelum Bergabung</span>`:''}</div>
           <div style="display:flex;flex-wrap:wrap;gap:3px;margin-top:5px">${ketTagHdr}${noScheduleTag||(isHoliday&&cnt===0?`<span style="font-size:11px;color:#dc2626;font-weight:600">Libur — diisi otomatis admin</span>`:cnt===0?`<span style="font-size:11px;color:var(--muted);font-weight:600">Belum diisi</span>`:chips)}</div>
         </div>
         <div style="text-align:right;flex-shrink:0">
@@ -4094,8 +4097,8 @@ window.__tog=async(uid,y,m,d,sk)=>{
     return;
   }
 
-  // === BLOKIR JADWAL (hanya untuk pengguna biasa, bukan admin) ===
-  if(currentUser && !currentUser.isAdmin){
+  // === BLOKIR JADWAL (pengguna biasa, dan admin saat mengedit akun lain) ===
+  if(currentUser && (!currentUser.isAdmin || uid!==currentUser.id)){
     const dowJs = new Date(y,m,d).getDay();
     if(!userHasAnySchedule(uid)){
       showToast('📋 Jadwal Anda belum diatur oleh admin — tidak dapat mengisi',false);
@@ -4105,8 +4108,8 @@ window.__tog=async(uid,y,m,d,sk)=>{
       showToast(`🚫 Sesi ${sk} tidak termasuk jadwal Anda hari ini`,false);
       return;
     }
-    // === BLOKIR KETERANGAN ADMIN (kunci per sesi) ===
-    const ketLock = getKetForSession(dateKey, uid, sk);
+    // === BLOKIR KETERANGAN ADMIN (kunci per sesi; admin sendiri tidak dikunci) ===
+    const ketLock = !currentUser.isAdmin && getKetForSession(dateKey, uid, sk);
     if(ketLock){
       const t = getKetType(ketLock.type);
       showToast(`🔒 Sesi ${sk} dikunci admin — ${t?t.label:ketLock.type}`,false);
@@ -4137,15 +4140,15 @@ window.__tglDay=async(d)=>{
     showRequestAccessModal(cYear,cMonth);return;
   }
   // Cek jadwal (hanya pengguna biasa)
-  if(currentUser && !currentUser.isAdmin){
+  if(currentUser && (!currentUser.isAdmin || uid!==currentUser.id)){
     const dowJs = new Date(cYear,cMonth,d).getDay();
-    if(!userHasAnySchedule(currentUser.id)){
+    if(!userHasAnySchedule(uid)){
       showToast('📋 Jadwal Anda belum diatur oleh admin — tidak dapat mengisi',false);return;
     }
-    if(!getUserDaySchedule(currentUser.id, dowJs)){
+    if(!getUserDaySchedule(uid, dowJs)){
       showToast('🚫 Hari ini tidak termasuk jadwal Anda',false);return;
     }
-    if(isKetFullDay(dk(cYear,cMonth,d), currentUser.id)){ showKetLockToast(dk(cYear,cMonth,d), currentUser.id); return; }
+    if(!currentUser.isAdmin && isKetFullDay(dk(cYear,cMonth,d), currentUser.id)){ showKetLockToast(dk(cYear,cMonth,d), currentUser.id); return; }
   }
   editDay=editDay===d?null:d;if(currentUser?.isAdmin&&viewingUser)renderCurView2();else renderMonthlyFor(currentUser.id,'view-monthly',true);
 };
@@ -4163,15 +4166,15 @@ window.__tglDayW=async(d)=>{
     showRequestAccessModal(cYear,cMonth);return;
   }
   // Cek jadwal (hanya pengguna biasa)
-  if(currentUser && !currentUser.isAdmin){
+  if(currentUser && (!currentUser.isAdmin || uid!==currentUser.id)){
     const dowJs = new Date(cYear,cMonth,d).getDay();
-    if(!userHasAnySchedule(currentUser.id)){
+    if(!userHasAnySchedule(uid)){
       showToast('📋 Jadwal Anda belum diatur oleh admin',false);return;
     }
-    if(!getUserDaySchedule(currentUser.id, dowJs)){
+    if(!getUserDaySchedule(uid, dowJs)){
       showToast('🚫 Hari ini tidak termasuk jadwal Anda',false);return;
     }
-    if(isKetFullDay(dk(cYear,cMonth,d), currentUser.id)){ showKetLockToast(dk(cYear,cMonth,d), currentUser.id); return; }
+    if(!currentUser.isAdmin && isKetFullDay(dk(cYear,cMonth,d), currentUser.id)){ showKetLockToast(dk(cYear,cMonth,d), currentUser.id); return; }
   }
   editDayW=editDayW===d?null:d;if(currentUser?.isAdmin&&viewingUser)renderCurView2();else renderWeeklyFor(currentUser.id,'view-weekly',true);
 };
