@@ -3251,8 +3251,8 @@ window.switchTab2=switchTab2;
 function renderCurView2(){
   if(!viewingUser)return;
   const uid=viewingUser.id;
-  if(cView2==='monthly')renderMonthlyFor(uid,'view-monthly2',false);
-  else if(cView2==='weekly')renderWeeklyFor(uid,'view-weekly2',false);
+  if(cView2==='monthly')renderMonthlyFor(uid,'view-monthly2',true);
+  else if(cView2==='weekly')renderWeeklyFor(uid,'view-weekly2',true);
   else renderRecapFor(uid,'view-recap2',false);
 }
 
@@ -4084,7 +4084,12 @@ window.__tog=async(uid,y,m,d,sk)=>{
     showToast('📅 Bulan belum aktif — tidak dapat diisi',false);
     return;
   }
-  if(isBulanLewat(y,m) && !canEditMonth(uid,y,m)){
+  if(currentUser?.isAdmin && new Date(y,m,d)>TODAY){
+    showToast('📅 Tanggal belum aktif',false);
+    return;
+  }
+  // Admin boleh edit bulan yang sudah ditutup
+  if(isBulanLewat(y,m) && !currentUser?.isAdmin && !canEditMonth(uid,y,m)){
     showRequestAccessModal(y,m);
     return;
   }
@@ -4114,7 +4119,7 @@ window.__tog=async(uid,y,m,d,sk)=>{
   const cur=localDb[uid][k]||emptyDay();
   const updated={...cur,[sk]:!cur[sk]};
   localDb[uid][k]=updated;
-  renderCurView();
+  if(currentUser?.isAdmin&&viewingUser) renderCurView2(); else renderCurView();
   try{await saveAtt(uid,k,updated);showToast('✅ Tersimpan');}
   catch(e){showToast('❌ Gagal simpan',false);}
 };
@@ -4127,7 +4132,8 @@ window.__tglDay=async(d)=>{
   if(uid && isBeforeJoinDate(uid,cYear,cMonth,d)){
     showToast('🔒 Tanggal ini sebelum bergabung — tidak dapat diisi',false);return;
   }
-  if(isBulanLewat(cYear,cMonth) && !canEditMonth(currentUser.id,cYear,cMonth)){
+  if(currentUser?.isAdmin && new Date(cYear,cMonth,d)>TODAY){showToast('📅 Tanggal belum aktif',false);return;}
+  if(isBulanLewat(cYear,cMonth) && !currentUser?.isAdmin && !canEditMonth(currentUser.id,cYear,cMonth)){
     showRequestAccessModal(cYear,cMonth);return;
   }
   // Cek jadwal (hanya pengguna biasa)
@@ -4141,7 +4147,7 @@ window.__tglDay=async(d)=>{
     }
     if(isKetFullDay(dk(cYear,cMonth,d), currentUser.id)){ showKetLockToast(dk(cYear,cMonth,d), currentUser.id); return; }
   }
-  editDay=editDay===d?null:d;renderMonthlyFor(currentUser.id,'view-monthly',true);
+  editDay=editDay===d?null:d;if(currentUser?.isAdmin&&viewingUser)renderCurView2();else renderMonthlyFor(currentUser.id,'view-monthly',true);
 };
 window.__tglDayW=async(d)=>{
   try{ await loadHolidayDates(); }catch(e){}
@@ -4152,7 +4158,8 @@ window.__tglDayW=async(d)=>{
   if(uid && isBeforeJoinDate(uid,cYear,cMonth,d)){
     showToast('🔒 Tanggal ini sebelum bergabung — tidak dapat diisi',false);return;
   }
-  if(isBulanLewat(cYear,cMonth) && !canEditMonth(currentUser.id,cYear,cMonth)){
+  if(currentUser?.isAdmin && new Date(cYear,cMonth,d)>TODAY){showToast('📅 Tanggal belum aktif',false);return;}
+  if(isBulanLewat(cYear,cMonth) && !currentUser?.isAdmin && !canEditMonth(currentUser.id,cYear,cMonth)){
     showRequestAccessModal(cYear,cMonth);return;
   }
   // Cek jadwal (hanya pengguna biasa)
@@ -4166,7 +4173,7 @@ window.__tglDayW=async(d)=>{
     }
     if(isKetFullDay(dk(cYear,cMonth,d), currentUser.id)){ showKetLockToast(dk(cYear,cMonth,d), currentUser.id); return; }
   }
-  editDayW=editDayW===d?null:d;renderWeeklyFor(currentUser.id,'view-weekly',true);
+  editDayW=editDayW===d?null:d;if(currentUser?.isAdmin&&viewingUser)renderCurView2();else renderWeeklyFor(currentUser.id,'view-weekly',true);
 };
 window.__setWeek=(w)=>{selWeek=w;editDayW=null;renderCurView();renderCurView2();};
 
