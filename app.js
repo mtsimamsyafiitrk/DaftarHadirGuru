@@ -3172,6 +3172,7 @@ window.__viewAtt=async(id)=>{
   viewingUser=u;
   showLoading('Memuat absensi...');
   await loadAtt(id);
+  await ensureGlobalSchedule(); // admin tidak memuat jadwal saat login; dibutuhkan untuk cek jadwal guru
   try{ await loadKetHarianMonth(TODAY.getFullYear(), TODAY.getMonth()); }catch(e){}
   hideLoading();
   cYear=TODAY.getFullYear();cMonth=TODAY.getMonth();cView2='monthly';editDay=null;editDayW=null;selWeek=1;
