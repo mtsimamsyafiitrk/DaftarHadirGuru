@@ -3,7 +3,7 @@
 // Cocok untuk aplikasi yang butuh data real-time dari Firestore,
 // tapi tetap bisa diinstal sebagai PWA.
 
-const CACHE_VERSION = 'v6';
+const CACHE_VERSION = 'v7';
 const CACHE_NAME = `dhg-${CACHE_VERSION}`;
 
 // File yang di-precache saat instalasi (shell aplikasi).
@@ -20,6 +20,7 @@ const PRECACHE_URLS = [
   './js/firebase.js',
   './js/hari-libur.js',
   './js/keterangan-harian.js',
+  './js/isian-tambahan.js',
   './assets/logo.png',
   './assets/icon.png',
   './icons/icon-192.png',

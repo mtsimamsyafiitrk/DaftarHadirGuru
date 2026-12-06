@@ -80,9 +80,14 @@ import {
 import {
   KET_TYPES, getKetType, loadKetHarianMonth, resetKetCache,
   getKetHarian, getKetLockedSessions, getKetForSession,
-  isKetFullDay, getKetEntriesForMonth,
+  getKetEntriesForMonth,
   saveKetHarian, deleteKetHarian
 } from "./js/keterangan-harian.js";
+
+import {
+  loadTambahanMonth, getTambahan, saveTambahan, deleteTambahan,
+  loadPendingTambahan, resetTambahanCache
+} from "./js/isian-tambahan.js";
 
 // Ekspos ke window untuk dipanggil dari HTML onclick
 window.refreshRincianLibur = refreshRincianLibur;
@@ -185,6 +190,8 @@ function wRec(uid,y,m,wk){
     const dd=gdd(uid,y,m,d);SESSIONS.forEach(s=>{if(dd[s.key])tots[s.key]++;});ts+=scDay(dd);
     // Sesi double-duty (milik sendiri + penggantian) dihitung ekstra
     (dd._substituteExtra||[]).forEach(sk=>{tots[sk]++;ts+=2;});
+    // Isian tambahan yang sudah disetujui admin
+    (dd._tambahan||[]).forEach(sk=>{tots[sk]++;ts+=2;});
   });
   return{totals:tots,totalScore:ts,days};
 }
@@ -195,6 +202,8 @@ function mRec(uid,y,m){
     const dd=gdd(uid,y,m,d);SESSIONS.forEach(s=>{if(dd[s.key])tots[s.key]++;});ts+=scDay(dd);
     // Sesi double-duty (milik sendiri + penggantian) dihitung ekstra
     (dd._substituteExtra||[]).forEach(sk=>{tots[sk]++;ts+=2;});
+    // Isian tambahan yang sudah disetujui admin
+    (dd._tambahan||[]).forEach(sk=>{tots[sk]++;ts+=2;});
   }
   return{totals:tots,totalScore:ts};
 }
@@ -254,6 +263,7 @@ async function doLogin(){
       try{ await loadSubstitutionsForMonth(TODAY.getFullYear(), TODAY.getMonth()); }catch(e){}
       // Load keterangan harian bulan ini (untuk kunci sesi)
       try{ await loadKetHarianMonth(TODAY.getFullYear(), TODAY.getMonth()); }catch(e){}
+      try{ await loadTambahanMonth(currentUser.id, TODAY.getFullYear(), TODAY.getMonth()); }catch(e){}
       hideLoading();
       cYear=TODAY.getFullYear();cMonth=TODAY.getMonth();cView='monthly';editDay=null;editDayW=null;selWeek=1;
       document.getElementById('u-name').textContent=currentUser.name;
@@ -279,6 +289,7 @@ window.doLogin=doLogin;
 function doLogout(){
   clearSession();
   resetKetCache();
+  resetTambahanCache();
   currentUser=null;viewingUser=null;
   document.getElementById('l-user').value='';
   document.getElementById('l-pass').value='';
@@ -973,6 +984,8 @@ async function applyHolidays(){
         }
         
         if(!localDb[user.id]) localDb[user.id] = {};
+        const prevTmb = localDb[user.id][dateKey]?._tambahan;
+        if(prevTmb) dayData._tambahan = prevTmb; // isian tambahan disetujui tetap dihitung
         localDb[user.id][dateKey] = dayData;
         savePromises.push(saveAtt(user.id, dateKey, dayData));
         applied++;
@@ -1211,6 +1224,8 @@ async function saveSchedule(){
           }
 
           if(!localDb[user.id]) localDb[user.id] = {};
+          const prevTmb = localDb[user.id][dateKey]?._tambahan;
+          if(prevTmb) dayData._tambahan = prevTmb; // isian tambahan disetujui tetap dihitung
           localDb[user.id][dateKey] = dayData;
           savePromises.push(saveAtt(user.id, dateKey, dayData));
         }
@@ -3263,7 +3278,8 @@ function prevMonth(){
   editDay=null;editDayW=null;selWeek=1;
   loadSubstitutionsForMonth(cYear,cMonth);
   // Keterangan bulan tujuan dimuat asinkron, lalu tampilan disegarkan.
-  loadKetHarianMonth(cYear,cMonth)
+  Promise.all([loadKetHarianMonth(cYear,cMonth),
+    currentUser&&!currentUser.isAdmin ? loadTambahanMonth(currentUser.id,cYear,cMonth) : null])
     .then(()=>{ if(currentUser?.isAdmin&&viewingUser) renderCurView2(); else renderCurView(); })
     .catch(()=>{});
   const isAdmin=currentUser?.isAdmin&&viewingUser;
@@ -3282,7 +3298,8 @@ function nextMonth(){
   editDay=null;editDayW=null;selWeek=1;
   loadSubstitutionsForMonth(cYear,cMonth);
   // Keterangan bulan tujuan dimuat asinkron, lalu tampilan disegarkan.
-  loadKetHarianMonth(cYear,cMonth)
+  Promise.all([loadKetHarianMonth(cYear,cMonth),
+    currentUser&&!currentUser.isAdmin ? loadTambahanMonth(currentUser.id,cYear,cMonth) : null])
     .then(()=>{ if(currentUser?.isAdmin&&viewingUser) renderCurView2(); else renderCurView(); })
     .catch(()=>{});
   const isAdmin=currentUser?.isAdmin&&viewingUser;
@@ -3318,8 +3335,6 @@ function renderMonthlyFor(uid,targetId,canEdit){
     }
   }
   const legend=SESSIONS.map(s=>`<span class="chip" style="background:${s.color}18;border:1px solid ${s.color}44;color:${s.color}">${s.icon}${s.label}</span>`).join('');
-  // Keterangan admin hanya mengunci tampilan guru; admin melihat data apa adanya.
-  const isUserViewCal = canEdit && currentUser && uid===currentUser.id && !currentUser.isAdmin;
   let cells='';
   for(let i=0;i<f;i++)cells+='<div></div>';
   for(let d=1;d<=total;d++){
@@ -3331,17 +3346,16 @@ function renderMonthlyFor(uid,targetId,canEdit){
     const isBeforeJoin=canEdit&&isBeforeJoinDate(uid,y,m,d);
     const ketDay=getKetHarian(dk(y,m,d),uid);
     const ketT=ketDay?getKetType(ketDay.type):null;
-    const ketFullLock=isUserViewCal&&ketDay&&ketDay.allDay;
     const cls=['cal-day',cnt>0?'has-d':'',isT?'is-today':'',isE?'editing':'',isHoliday?'holiday-day':'',isBeforeJoin?'before-join':''].filter(Boolean).join(' ');
     const dots=cnt>0?`<div class="cal-dots">${SESSIONS.filter(s=>dd[s.key]).map(s=>`<span class="dot" style="background:${s.color}"></span>`).join('')}</div>`:'';
-    const click=canEdit&&!isBeforeJoin&&!ketFullLock?`onclick="window.__tglDay(${d})"`:''
+    const click=canEdit&&!isBeforeJoin?`onclick="window.__tglDay(${d})"`:''
     const holidayOverlay=isHoliday?`<div class="cal-holiday-mark" title="Hari Libur — sudah diisi otomatis oleh admin">🌙</div>`:'';
     const beforeJoinOverlay=isBeforeJoin?`<div class="cal-holiday-mark" title="Sebelum tanggal bergabung">🔒</div>`:'';
     const ketOverlay=(ketT&&!isHoliday&&!isBeforeJoin)?`<div class="cal-holiday-mark" title="${ketT.label}${ketDay.allDay?' — seluruh sesi dikunci admin':' — '+ketDay.sessions.join(', ')+' dikunci admin'}">${ketT.icon}</div>`:'';
     cells+=`<div class="${cls}" ${click} ${isHoliday?'title="Hari Libur — tidak dapat diubah"':''} ${isBeforeJoin?'title="Sebelum tanggal bergabung — tidak dapat diisi"':''}><div class="cal-day-num">${d}</div>${cnt>0?`<div class="cal-score">${sc}p</div>`:''} ${dots}${holidayOverlay}${beforeJoinOverlay}${ketOverlay}</div>`;
   }
   let editPanel='';
-  if(canEdit&&editDay&&!isHolidayDate(y,m,editDay)){
+  if(canEdit&&editDay&&(!isHolidayDate(y,m,editDay)||(currentUser&&!currentUser.isAdmin))){
     const dd=gdd(uid,y,m,editDay),dow=new Date(y,m,editDay).getDay();
     const isUserView = currentUser && uid===currentUser.id && !currentUser.isAdmin;
     const schedOn = isUserView || (currentUser?.isAdmin && uid!==currentUser.id);
@@ -3358,8 +3372,9 @@ function renderMonthlyFor(uid,targetId,canEdit){
       const takenBySub = incomingSubM && incomingSubM.sessions && incomingSubM.sessions.includes(s.key);
       const ketLock = isUserView ? getKetForSession(dateKeyEdit, uid, s.key) : null;
       const ketLt = ketLock ? getKetType(ketLock.type) : null;
-      const disabled = !scheduled || takenBySub || !!ketLock;
-      const disabledReason = ketLt ? `${ketLt.label} — dikunci admin`
+      const hol = isUserView && isHolidayDate(y,m,editDay);
+      const disabled = hol || !scheduled || takenBySub || !!ketLock;
+      const disabledReason = hol ? 'Hari libur' : ketLt ? `${ketLt.label} — dikunci admin`
         : takenBySub ? `Diisi ${incomingSubM.substituteName}` : 'Bukan jadwal Anda';
       const bdC = ketLt?ketLt.color:takenBySub?'#fbbf24':disabled?'#e2e8f0':a?s.color:'var(--border)';
       const bgC = ketLt?ketLt.bg:takenBySub?'#fef9c3':disabled?'#f1f5f9':a?s.color+'22':'var(--bg2)';
@@ -3369,7 +3384,7 @@ function renderMonthlyFor(uid,targetId,canEdit){
         style="border-color:${bdC};background:${bgC};color:${fgC};cursor:${disabled?'not-allowed':'pointer'};opacity:${disabled?0.75:1}">
         <div class="s-icon">${mark}</div><div style="font-weight:800;font-size:11px">${s.icon}${s.label}</div><div class="s-desc">${disabled?disabledReason:s.desc}</div></button>`;}).join('');
     const sc=scDay(dd),cnt=cntDay(dd);
-    const extraCntM=(dd._substituteExtra||[]).length;
+    const extraCntM=(dd._substituteExtra||[]).length+(dd._tambahan||[]).length;
     const totalScM=sc+extraCntM*2,totalCntM=cnt+extraCntM;
     const subInTagM = incomingSubM
       ? `<div style="padding:8px 12px;background:#fef9c3;border:1.5px solid #fbbf24;border-radius:10px;font-size:12px;font-weight:700;color:#92400e;margin-bottom:10px;display:flex;align-items:center;gap:6px;flex-wrap:wrap">
@@ -3388,13 +3403,13 @@ function renderMonthlyFor(uid,targetId,canEdit){
         <span>✅ Anda menggantikan <strong>${s.targetName}</strong> (${s.sessions.join(', ')})</span>
         <button onclick="window.__cancelSubstitute('${dateKeyEdit}','${s.targetUid}')" style="padding:3px 8px;background:#dc2626;color:#fff;border:none;border-radius:6px;font-size:11px;font-weight:700;cursor:pointer">✕</button>
        </div>`).join('');
-    const subBtnM = isUserView
+    const subBtnM = isUserView && !isHolidayDate(y,m,editDay)
       ? `<button onclick="window.__openSubstituteModal('${dateKeyEdit}',${editDay},${dow})" style="width:100%;margin-top:10px;padding:10px;background:linear-gradient(135deg,#f0f9ff,#e0f2fe);border:1.5px dashed #7dd3fc;border-radius:12px;color:#0369a1;font-weight:700;font-size:13px;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px">
           👤 Isi Sebagai Guru Pengganti
          </button>` : '';
     editPanel=`<div class="edit-panel fade-in">
       <div style="font-weight:800;font-size:15px;color:var(--teal2);margin-bottom:12px">✏️ ${DF[dow]}, ${editDay} ${MONTHS[m]} ${y}</div>
-      ${ketTagM}${subInTagM}${subOutTagsM}${noScheduleWarning}<div class="sess-grid">${btns}</div>${subBtnM}
+      ${ketTagM}${subInTagM}${subOutTagsM}${noScheduleWarning}<div class="sess-grid">${btns}</div>${subBtnM}${isUserView?tambahanPanelHTML(uid,dateKeyEdit):''}
       <div style="margin-top:14px;text-align:center;background:var(--sage3);border:1px solid var(--sage4);border-radius:14px;padding:12px">
         <span style="color:var(--muted);font-size:13px">Skor hari ini: </span>
         <span style="font-weight:900;font-size:28px;color:var(--sage2);font-family:'Amiri',serif">${totalScM}</span>
@@ -3425,9 +3440,9 @@ function renderWeeklyFor(uid,targetId,canEdit){
     const isHoliday=isHolidayDate(y,m,d);
     const isBeforeJoin=canEdit&&isBeforeJoinDate(uid,y,m,d);
     const chips=SESSIONS.filter(s=>dd[s.key]).map(s=>`<span class="chip" style="background:${s.color}18;border:1px solid ${s.color}44;color:${s.color};font-size:10px;padding:2px 8px">${s.key}</span>`).join('');
-    const extraScCard=(dd._substituteExtra||[]).length*2;
+    const extraScCard=((dd._substituteExtra||[]).length+(dd._tambahan||[]).length)*2;
     let body='';
-    if(isE&&!isHoliday){
+    if(isE&&(!isHoliday||(currentUser&&!currentUser.isAdmin))){
       const isUserView = currentUser && uid===currentUser.id && !currentUser.isAdmin;
       const schedOn = isUserView || (currentUser?.isAdmin && uid!==currentUser.id);
     const hasSchedule = schedOn ? userHasAnySchedule(uid) : true;
@@ -3447,8 +3462,9 @@ function renderWeeklyFor(uid,targetId,canEdit){
         // Sesi ini dikunci keterangan admin?
         const ketLock = isUserView ? getKetForSession(dateKey, uid, s.key) : null;
         const ketLt = ketLock ? getKetType(ketLock.type) : null;
-        const disabled = !scheduled || takenBySub || !!ketLock;
-        const disabledReason = ketLt ? `${ketLt.label} — dikunci admin`
+        const hol = isUserView && isHoliday;
+        const disabled = hol || !scheduled || takenBySub || !!ketLock;
+        const disabledReason = hol ? 'Hari libur' : ketLt ? `${ketLt.label} — dikunci admin`
           : takenBySub ? `Diisi ${incomingSub.substituteName}` : 'Bukan jadwal Anda';
         const bdC = ketLt?ketLt.color:takenBySub?'#fbbf24':disabled?'#e2e8f0':a?s.color:'var(--border)';
         const bgC = ketLt?ketLt.bg:takenBySub?'#fef9c3':disabled?'#f1f5f9':a?s.color+'22':'var(--card)';
@@ -3470,7 +3486,7 @@ function renderWeeklyFor(uid,targetId,canEdit){
           <button onclick="window.__cancelSubstitute('${dateKey}','${s.targetUid}')" style="margin-left:auto;padding:3px 8px;background:#dc2626;color:#fff;border:none;border-radius:6px;font-size:11px;font-weight:700;cursor:pointer">✕</button>
          </div>`).join('');
       // Tombol isi sebagai pengganti (hanya user biasa, hanya hari terjadwal atau ada jadwal)
-      const subBtn = isUserView
+      const subBtn = isUserView && !isHoliday
         ? `<button onclick="window.__openSubstituteModal('${dateKey}',${d},${dow})" style="width:100%;margin-top:10px;padding:10px;background:linear-gradient(135deg,#f0f9ff,#e0f2fe);border:1.5px dashed #7dd3fc;border-radius:12px;color:#0369a1;font-weight:700;font-size:13px;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px">
             👤 Isi Sebagai Guru Pengganti
            </button>` : '';
@@ -3480,12 +3496,11 @@ function renderWeeklyFor(uid,targetId,canEdit){
         ? `<div style="padding:8px 12px;background:${ketTW.bg};border:1.5px solid ${ketTW.color}66;border-radius:10px;font-size:12px;font-weight:700;color:${ketTW.color};margin-bottom:8px">
             🔒 ${ketTW.icon} ${ketTW.label} — ${ketDayW2.allDay?'seluruh sesi':ketDayW2.sessions.join(', ')} dikunci admin${ketDayW2.kegiatanNama?` · ${ketDayW2.kegiatanNama}`:''}${ketDayW2.catatan?` · ${ketDayW2.catatan}`:''}
            </div>` : '';
-      body=`<div class="day-body open">${ketTagW}${subInTag}${subOutTags}${noScheduleWarning}<div class="sess-grid">${btns}</div>${subBtn}</div>`;
+      body=`<div class="day-body open">${ketTagW}${subInTag}${subOutTags}${noScheduleWarning}<div class="sess-grid">${btns}</div>${subBtn}${isUserView?tambahanPanelHTML(uid,dateKey):''}</div>`;
     }
     const isUserView2 = canEdit && currentUser && uid===currentUser.id && !currentUser.isAdmin;
     const ketCard = getKetHarian(dk(y,m,d), uid);
     const ketTc = ketCard ? getKetType(ketCard.type) : null;
-    const ketFullLockW = isUserView2 && ketCard && ketCard.allDay;
     const ketTagHdr = ketTc
       ? `<span style="font-size:10px;background:${ketTc.bg};color:${ketTc.color};border:1px solid ${ketTc.color}55;border-radius:6px;padding:1px 6px;font-weight:700">${ketTc.icon} ${ketTc.label} 🔒</span>`
       : '';
@@ -3497,7 +3512,7 @@ function renderWeeklyFor(uid,targetId,canEdit){
       ? `<span style="font-size:10px;background:#f1f5f9;color:#94a3b8;border:1px solid #e2e8f0;border-radius:6px;padding:1px 6px;font-weight:700">🚫 Tidak terjadwal</span>`
       : '';
     return`<div class="day-card" style="border-color:${isT?'var(--sage)':isE?'var(--teal)':isBeforeJoin?'#94a3b8':isHoliday?'var(--rose2)':(!dayHasSchedule&&schedOn2&&!isHoliday)?'#e2e8f0':'var(--border)'}">
-      <div class="day-card-hdr" ${canEdit&&!isBeforeJoin&&!ketFullLockW&&(dayHasSchedule||isHoliday)?`onclick="window.__tglDayW(${d})"`:''}>
+      <div class="day-card-hdr" ${canEdit&&!isBeforeJoin&&(isUserView2||dayHasSchedule||isHoliday)?`onclick="window.__tglDayW(${d})"`:''}>
         <div class="day-num-box ${isT?'today':''}" style="${(!dayHasSchedule&&schedOn2&&!isHoliday)?'opacity:0.5':''}">
           <div style="font-weight:800;font-size:16px;line-height:1;color:${isT?'#fff':'var(--text)'}">${d}</div>
           <div style="font-size:9px;color:${isT?'rgba(255,255,255,0.8)':'var(--muted)'};font-weight:700">${DS[dow]}</div>
@@ -3866,19 +3881,20 @@ async function renderAdminNotifPage(){
   const el = document.getElementById('notif-admin-list');
   el.innerHTML = `<div style="text-align:center;padding:20px;color:#94a3b8;font-size:13px">Memuat...</div>`;
   try{
-    const [requests, changeReqs] = await Promise.all([loadAccessRequests(), loadChangeRequests()]);
+    const [requests, changeReqs, tmbList] = await Promise.all([loadAccessRequests(), loadChangeRequests(), loadPendingTambahan().catch(()=>[])]);
+    pendingTambahanList = tmbList;
     const pendingAccess = requests.filter(r=>r.status==='pending');
     const recentAccess = requests.filter(r=>r.status!=='pending').sort((a,b)=>(b.processedAt||0)-(a.processedAt||0)).slice(0,5);
     const pendingChange = changeReqs.filter(r=>r.status==='pending');
     const recentChange = changeReqs.filter(r=>r.status==='approved'||r.status==='rejected').sort((a,b)=>(b.processedAt||0)-(a.processedAt||0)).slice(0,5);
 
-    const totalPending = pendingAccess.length + pendingChange.length;
+    const totalPending = pendingAccess.length + pendingChange.length + tmbList.length;
     if(!totalPending && !recentAccess.length && !recentChange.length){
       el.innerHTML = `<div class="empty" style="margin-top:40px"><div style="font-size:48px;margin-bottom:12px">🔔</div><div style="font-weight:800;font-size:16px">Tidak ada notifikasi</div><div style="font-size:13px;margin-top:5px;color:var(--muted)">Belum ada request dari pengguna</div></div>`;
       updateAdminNotifBadge(0);
       return;
     }
-    let html = '';
+    let html = tambahanAdminHTML(tmbList);
 
     // ── Request Ganti Akun (pending) ──
     if(pendingChange.length){
@@ -4062,20 +4078,13 @@ async function cekNotifAkses(uid){
 async function checkAdminNotifBadge(){
   if(!currentUser || !currentUser.roles || !currentUser.roles.includes('Admin')) return;
   try{
-    const snap = await getDocs(collection(fs,'accessRequests'));
-    const count = snap.docs.filter(d=>d.data().status==='pending').length;
+    const [snap, tmbList] = await Promise.all([getDocs(collection(fs,'accessRequests')), loadPendingTambahan().catch(()=>[])]);
+    const count = snap.docs.filter(d=>d.data().status==='pending').length + tmbList.length;
     updateAdminNotifBadge(count);
   }catch(e){}
 }
 
 // ══════════════════════════════════════════════════════════════
-
-// Pesan saat guru menyentuh hari yang seluruh sesinya dikunci keterangan admin.
-function showKetLockToast(dateKey, uid){
-  const k = getKetHarian(dateKey, uid);
-  const t = k ? getKetType(k.type) : null;
-  showToast(`🔒 Hari ini dikunci admin — ${t?t.icon+' '+t.label:'ada keterangan'}${k&&k.catatan?' ('+k.catatan+')':''}`, false);
-}
 
 window.__tog=async(uid,y,m,d,sk)=>{
   // === BLOKIR HARI LIBUR ===
@@ -4129,7 +4138,8 @@ window.__tog=async(uid,y,m,d,sk)=>{
 };
 window.__tglDay=async(d)=>{
   try{ await loadHolidayDates(); }catch(e){}
-  if(isHolidayDate(cYear,cMonth,d)){showHolidayNotif();return;}
+  // Guru tetap boleh membuka hari libur (untuk isian tambahan); sesi terjadwal tetap terkunci.
+  if(isHolidayDate(cYear,cMonth,d)&&currentUser?.isAdmin){showHolidayNotif();return;}
   if(isBulanMendatang(cYear,cMonth)){showToast('📅 Bulan belum aktif',false);return;}
   // Cek join date — karyawan baru tidak bisa isi sebelum tanggal bergabung
   const uid = currentUser?.isAdmin && viewingUser ? viewingUser.id : currentUser?.id;
@@ -4146,16 +4156,17 @@ window.__tglDay=async(d)=>{
     if(!userHasAnySchedule(uid)){
       showToast('📋 Jadwal Anda belum diatur oleh admin — tidak dapat mengisi',false);return;
     }
-    if(!getUserDaySchedule(uid, dowJs)){
+    // Guru tetap boleh membuka hari tak terjadwal / terkunci keterangan (untuk isian tambahan).
+    if(currentUser.isAdmin && !getUserDaySchedule(uid, dowJs)){
       showToast('🚫 Hari ini tidak termasuk jadwal Anda',false);return;
     }
-    if(!currentUser.isAdmin && isKetFullDay(dk(cYear,cMonth,d), currentUser.id)){ showKetLockToast(dk(cYear,cMonth,d), currentUser.id); return; }
   }
   editDay=editDay===d?null:d;if(currentUser?.isAdmin&&viewingUser)renderCurView2();else renderMonthlyFor(currentUser.id,'view-monthly',true);
 };
 window.__tglDayW=async(d)=>{
   try{ await loadHolidayDates(); }catch(e){}
-  if(isHolidayDate(cYear,cMonth,d)){showHolidayNotif();return;}
+  // Guru tetap boleh membuka hari libur (untuk isian tambahan); sesi terjadwal tetap terkunci.
+  if(isHolidayDate(cYear,cMonth,d)&&currentUser?.isAdmin){showHolidayNotif();return;}
   if(isBulanMendatang(cYear,cMonth)){showToast('📅 Bulan belum aktif',false);return;}
   // Cek join date — karyawan baru tidak bisa isi sebelum tanggal bergabung
   const uid = currentUser?.isAdmin && viewingUser ? viewingUser.id : currentUser?.id;
@@ -4172,10 +4183,10 @@ window.__tglDayW=async(d)=>{
     if(!userHasAnySchedule(uid)){
       showToast('📋 Jadwal Anda belum diatur oleh admin',false);return;
     }
-    if(!getUserDaySchedule(uid, dowJs)){
+    // Guru tetap boleh membuka hari tak terjadwal / terkunci keterangan (untuk isian tambahan).
+    if(currentUser.isAdmin && !getUserDaySchedule(uid, dowJs)){
       showToast('🚫 Hari ini tidak termasuk jadwal Anda',false);return;
     }
-    if(!currentUser.isAdmin && isKetFullDay(dk(cYear,cMonth,d), currentUser.id)){ showKetLockToast(dk(cYear,cMonth,d), currentUser.id); return; }
   }
   editDayW=editDayW===d?null:d;if(currentUser?.isAdmin&&viewingUser)renderCurView2();else renderWeeklyFor(currentUser.id,'view-weekly',true);
 };
@@ -4403,6 +4414,125 @@ window.__cancelSubstitute = async(dateKey, targetUid) => {
     hideLoading();
     showToast('❌ Gagal: '+e.message, false);
   }
+};
+
+// ══════════════════════════════════════════════════════════
+// FITUR: ISIAN TAMBAHAN (perlu verifikasi admin)
+// Guru boleh mengajukan sesi apa pun di hari apa pun (libur, cuti, tak terjadwal).
+// Baru dihitung setelah admin menyetujui → field `_tambahan` di dokumen kehadiran.
+// ══════════════════════════════════════════════════════════
+const escHtml = (t) => String(t||'').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+// Tag status + tombol di panel isi harian guru
+function tambahanPanelHTML(uid, dateKey){
+  const t = getTambahan(uid, dateKey);
+  const st = t ? {
+    pending:  {bg:'#fffbeb',bd:'#fcd34d',fg:'#92400e',txt:'⏳ Isian tambahan menunggu verifikasi admin'},
+    approved: {bg:'#f0fdf4',bd:'#86efac',fg:'#166534',txt:'✅ Isian tambahan disetujui — sudah dihitung'},
+    rejected: {bg:'#fef2f2',bd:'#fca5a5',fg:'#b91c1c',txt:'❌ Isian tambahan ditolak admin — tidak dihitung'},
+  }[t.status] : null;
+  const tag = st ? `<div style="margin-top:10px;padding:8px 12px;background:${st.bg};border:1.5px solid ${st.bd};border-radius:10px;font-size:12px;font-weight:700;color:${st.fg}">
+      ${st.txt} (${t.sessions.join(', ')})${t.catatan?` · ${escHtml(t.catatan)}`:''}</div>` : '';
+  if(t && t.status==='approved') return tag;
+  const label = !t ? '➕ Isian Tambahan' : t.status==='pending' ? '✏️ Ubah Isian Tambahan' : '🔁 Ajukan Ulang Isian Tambahan';
+  return `${tag}<button onclick="window.__openTambahanModal('${dateKey}')" style="width:100%;margin-top:10px;padding:10px;background:linear-gradient(135deg,#faf5ff,#f3e8ff);border:1.5px dashed #c4b5fd;border-radius:12px;color:#6d28d9;font-weight:700;font-size:13px;cursor:pointer">${label}</button>`;
+}
+
+window.__openTambahanModal = (dateKey) => {
+  const [y,m,d] = dateKey.split('-').map(Number);
+  if(new Date(y,m-1,d) > TODAY){ showToast('📅 Tanggal belum aktif', false); return; }
+  const t = getTambahan(currentUser.id, dateKey);
+  const pre = t && t.status==='pending' ? t.sessions : [];
+  let modal = document.getElementById('modal-tambahan');
+  if(!modal){
+    modal = document.createElement('div');
+    modal.id = 'modal-tambahan';
+    modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:10001;display:flex;align-items:flex-end;justify-content:center';
+    document.body.appendChild(modal);
+  }
+  modal.style.display = 'flex';
+  const sessBtns = SESSIONS.map(s=>{
+    const on = pre.includes(s.key);
+    return `<button data-sk="${s.key}" data-selected="${on}" onclick="this.dataset.selected=this.dataset.selected!=='true';this.style.opacity=this.dataset.selected==='true'?1:0.45;this.firstElementChild.textContent=this.dataset.selected==='true'?'✅':'⬜'"
+      style="padding:10px 12px;border:2px solid ${s.color}44;border-radius:10px;background:${s.color}11;color:${s.color};font-weight:700;font-size:13px;cursor:pointer;display:flex;align-items:center;gap:6px;opacity:${on?1:0.45}">
+      <span>${on?'✅':'⬜'}</span> ${s.icon}${s.label} <span style="font-size:11px;color:#94a3b8">${s.desc}</span></button>`;
+  }).join('');
+  modal.innerHTML = `
+    <div class="fade-in" style="background:#fff;border-radius:24px 24px 0 0;width:100%;max-width:480px;padding:24px 20px 32px;max-height:85vh;overflow-y:auto">
+      <div style="font-weight:800;font-size:16px;margin-bottom:4px;text-align:center">➕ Isian Tambahan</div>
+      <div style="font-size:13px;color:#64748b;text-align:center;margin-bottom:6px">${DF[new Date(y,m-1,d).getDay()]}, ${d} ${MONTHS[m-1]} ${y}</div>
+      <div style="font-size:12px;color:#92400e;background:#fffbeb;border:1px solid #fcd34d;border-radius:10px;padding:8px 10px;margin-bottom:14px;text-align:center">Dihitung setelah diverifikasi & disetujui admin.</div>
+      <div id="tmb-sess" style="display:flex;flex-direction:column;gap:8px;margin-bottom:12px">${sessBtns}</div>
+      <textarea id="tmb-catatan" rows="2" placeholder="Catatan / keterangan kegiatan (opsional)" style="width:100%;box-sizing:border-box;padding:10px;border:1.5px solid #e2e8f0;border-radius:12px;font-size:13px;margin-bottom:12px">${escHtml(t&&t.status==='pending'?t.catatan:'')}</textarea>
+      <button onclick="window.__submitTambahan('${dateKey}')" style="width:100%;padding:13px;background:linear-gradient(135deg,#8b5cf6,#6d28d9);color:#fff;border:none;border-radius:14px;font-weight:800;font-size:14px;cursor:pointer;margin-bottom:10px">📨 Kirim ke Admin</button>
+      ${t&&t.status==='pending'?`<button onclick="window.__cancelTambahan('${dateKey}')" style="width:100%;padding:11px;background:none;border:2px solid #fca5a5;border-radius:14px;font-weight:700;font-size:14px;color:#dc2626;cursor:pointer;margin-bottom:10px">🗑️ Batalkan Pengajuan</button>`:''}
+      <button onclick="document.getElementById('modal-tambahan').style.display='none'" style="width:100%;padding:11px;background:none;border:2px solid #e2e8f0;border-radius:14px;font-weight:700;font-size:14px;color:#64748b;cursor:pointer">Tutup</button>
+    </div>`;
+};
+
+window.__submitTambahan = async (dateKey) => {
+  const sessions = [...document.querySelectorAll('#tmb-sess [data-selected="true"]')].map(b=>b.dataset.sk);
+  if(!sessions.length){ showToast('❌ Pilih minimal satu sesi', false); return; }
+  const catatan = document.getElementById('tmb-catatan').value.trim().slice(0,300);
+  document.getElementById('modal-tambahan').style.display='none';
+  showLoading('Mengirim...');
+  try{
+    await saveTambahan({ uid: currentUser.id, userName: currentUser.name, dateKey, sessions, catatan,
+                         status:'pending', requestedAt: Date.now() });
+    hideLoading();
+    showToast('📨 Isian tambahan dikirim — menunggu verifikasi admin');
+    renderCurView();
+  }catch(e){ hideLoading(); showToast('❌ Gagal: '+e.message, false); }
+};
+
+window.__cancelTambahan = async (dateKey) => {
+  if(!confirm('Batalkan pengajuan isian tambahan ini?')) return;
+  document.getElementById('modal-tambahan').style.display='none';
+  showLoading('Membatalkan...');
+  try{
+    await deleteTambahan(currentUser.id, dateKey);
+    hideLoading(); showToast('Pengajuan dibatalkan'); renderCurView();
+  }catch(e){ hideLoading(); showToast('❌ Gagal: '+e.message, false); }
+};
+
+// Admin: daftar pengajuan menunggu (diisi oleh renderAdminNotifPage)
+let pendingTambahanList = [];
+
+function tambahanAdminHTML(list){
+  if(!list.length) return '';
+  return `<div style="padding:14px 16px 6px;font-weight:800;font-size:13px;color:#6d28d9;text-transform:uppercase;letter-spacing:.5px">➕ Isian Tambahan (${list.length})</div>` +
+    list.map((r,i)=>{
+      const [y,m,d] = r.dateKey.split('-').map(Number);
+      const chips = r.sessions.map(sk=>{const s=SESSIONS.find(x=>x.key===sk);
+        return `<span style="font-size:10px;background:${s.color}18;border:1px solid ${s.color}44;color:${s.color};border-radius:6px;padding:1px 6px;font-weight:700">${sk}</span>`;}).join(' ');
+      return `<div style="margin:8px 12px;background:#fff;border:1.5px solid #c4b5fd;border-radius:16px;padding:14px 16px">
+        <div style="font-weight:800;font-size:14px">${escHtml(r.userName)}</div>
+        <div style="font-size:12px;color:#64748b;margin:2px 0 6px">${DF[new Date(y,m-1,d).getDay()]}, ${d} ${MONTHS[m-1]} ${y}${isHolidayKey(r.dateKey)?' · 🌙 Libur':''}</div>
+        <div style="display:flex;flex-wrap:wrap;gap:4px;margin-bottom:6px">${chips}</div>
+        ${r.catatan?`<div style="font-size:12px;color:#92400e;font-style:italic;margin-bottom:8px">"${escHtml(r.catatan)}"</div>`:''}
+        <div style="display:flex;gap:8px">
+          <button onclick="window.__processTambahan(${i},'approve')" style="flex:1;padding:9px;background:linear-gradient(135deg,#5a9b86,#3d7a68);color:#fff;border:none;border-radius:10px;font-weight:800;font-size:13px;cursor:pointer">✅ Setujui</button>
+          <button onclick="window.__processTambahan(${i},'reject')" style="flex:1;padding:9px;background:linear-gradient(135deg,#f87171,#dc2626);color:#fff;border:none;border-radius:10px;font-weight:800;font-size:13px;cursor:pointer">❌ Tolak</button>
+        </div></div>`;
+    }).join('');
+}
+
+window.__processTambahan = async (idx, action) => {
+  const r = pendingTambahanList[idx];
+  if(!r) return;
+  showLoading(action==='approve'?'Menyetujui...':'Menolak...');
+  try{
+    if(action==='approve'){
+      // Tulis ke kehadiran dulu; bila status gagal disimpan, request tetap pending & aman disetujui ulang.
+      await setDoc(doc(fs,'att_'+r.uid,r.dateKey),{_tambahan:r.sessions},{merge:true});
+      if(localDb[r.uid] && (attFullyLoaded.has(r.uid) || localDb[r.uid][r.dateKey]))
+        localDb[r.uid][r.dateKey] = {...(localDb[r.uid][r.dateKey]||emptyDay()), _tambahan:r.sessions};
+    }
+    await saveTambahan({...r, status: action==='approve'?'approved':'rejected', processedAt: Date.now()});
+    hideLoading();
+    showToast(action==='approve'?'✅ Isian tambahan disetujui':'Isian tambahan ditolak');
+    renderAdminNotifPage();
+  }catch(e){ hideLoading(); showToast('❌ Gagal: '+e.message, false); }
 };
 
 // ══════════════════════════════════════════════════════════
@@ -4788,6 +4918,7 @@ async function restoreUserSession(found) {
   try { globalSchedule = await getHolidaySchedule(); } catch(e) { globalSchedule = {}; }
   try { await loadSubstitutionsForMonth(TODAY.getFullYear(), TODAY.getMonth()); } catch(e) {}
   try { await loadKetHarianMonth(TODAY.getFullYear(), TODAY.getMonth()); } catch(e) {}
+  try { await loadTambahanMonth(currentUser.id, TODAY.getFullYear(), TODAY.getMonth()); } catch(e) {}
   hideLoading();
   cYear = TODAY.getFullYear(); cMonth = TODAY.getMonth();
   cView = 'monthly'; editDay = null; editDayW = null; selWeek = 1;
