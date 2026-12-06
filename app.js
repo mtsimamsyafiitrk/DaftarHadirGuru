@@ -4423,6 +4423,9 @@ window.__cancelSubstitute = async(dateKey, targetUid) => {
 // ══════════════════════════════════════════════════════════
 const escHtml = (t) => String(t||'').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
+// Pilihan keterangan isian tambahan ("Lainnya" memunculkan isian bebas)
+const TMB_OPSI = ['Pengawas Ujian', 'Penjagaan Pondok di Hari Libur'];
+
 // Tag status + tombol di panel isi harian guru
 function tambahanPanelHTML(uid, dateKey){
   const t = getTambahan(uid, dateKey);
@@ -4443,6 +4446,8 @@ window.__openTambahanModal = (dateKey) => {
   if(new Date(y,m-1,d) > TODAY){ showToast('📅 Tanggal belum aktif', false); return; }
   const t = getTambahan(currentUser.id, dateKey);
   const pre = t && t.status==='pending' ? t.sessions : [];
+  const preCat = t && t.status==='pending' ? (t.catatan||'') : '';
+  const preJenis = !preCat ? '' : TMB_OPSI.includes(preCat) ? preCat : 'Lainnya';
   let modal = document.getElementById('modal-tambahan');
   if(!modal){
     modal = document.createElement('div');
@@ -4463,7 +4468,11 @@ window.__openTambahanModal = (dateKey) => {
       <div style="font-size:13px;color:#64748b;text-align:center;margin-bottom:6px">${DF[new Date(y,m-1,d).getDay()]}, ${d} ${MONTHS[m-1]} ${y}</div>
       <div style="font-size:12px;color:#92400e;background:#fffbeb;border:1px solid #fcd34d;border-radius:10px;padding:8px 10px;margin-bottom:14px;text-align:center">Dihitung setelah diverifikasi & disetujui admin.</div>
       <div id="tmb-sess" style="display:flex;flex-direction:column;gap:8px;margin-bottom:12px">${sessBtns}</div>
-      <textarea id="tmb-catatan" rows="2" placeholder="Catatan / keterangan kegiatan (opsional)" style="width:100%;box-sizing:border-box;padding:10px;border:1.5px solid #e2e8f0;border-radius:12px;font-size:13px;margin-bottom:12px">${escHtml(t&&t.status==='pending'?t.catatan:'')}</textarea>
+      <select id="tmb-jenis" onchange="document.getElementById('tmb-catatan').style.display=this.value==='Lainnya'?'block':'none'" style="width:100%;box-sizing:border-box;padding:10px;border:1.5px solid #e2e8f0;border-radius:12px;font-size:13px;margin-bottom:8px;background:#fff">
+        <option value="">— Pilih keterangan —</option>
+        ${[...TMB_OPSI,'Lainnya'].map(o=>`<option ${o===preJenis?'selected':''}>${o}</option>`).join('')}
+      </select>
+      <textarea id="tmb-catatan" rows="2" placeholder="Tulis keterangan kegiatan" style="display:${preJenis==='Lainnya'?'block':'none'};width:100%;box-sizing:border-box;padding:10px;border:1.5px solid #e2e8f0;border-radius:12px;font-size:13px;margin-bottom:12px">${escHtml(preJenis==='Lainnya'?preCat:'')}</textarea>
       <button onclick="window.__submitTambahan('${dateKey}')" style="width:100%;padding:13px;background:linear-gradient(135deg,#8b5cf6,#6d28d9);color:#fff;border:none;border-radius:14px;font-weight:800;font-size:14px;cursor:pointer;margin-bottom:10px">📨 Kirim ke Admin</button>
       ${t&&t.status==='pending'?`<button onclick="window.__cancelTambahan('${dateKey}')" style="width:100%;padding:11px;background:none;border:2px solid #fca5a5;border-radius:14px;font-weight:700;font-size:14px;color:#dc2626;cursor:pointer;margin-bottom:10px">🗑️ Batalkan Pengajuan</button>`:''}
       <button onclick="document.getElementById('modal-tambahan').style.display='none'" style="width:100%;padding:11px;background:none;border:2px solid #e2e8f0;border-radius:14px;font-weight:700;font-size:14px;color:#64748b;cursor:pointer">Tutup</button>
@@ -4473,7 +4482,10 @@ window.__openTambahanModal = (dateKey) => {
 window.__submitTambahan = async (dateKey) => {
   const sessions = [...document.querySelectorAll('#tmb-sess [data-selected="true"]')].map(b=>b.dataset.sk);
   if(!sessions.length){ showToast('❌ Pilih minimal satu sesi', false); return; }
-  const catatan = document.getElementById('tmb-catatan').value.trim().slice(0,300);
+  const jenis = document.getElementById('tmb-jenis').value;
+  if(!jenis){ showToast('❌ Pilih keterangan', false); return; }
+  const catatan = jenis==='Lainnya' ? document.getElementById('tmb-catatan').value.trim().slice(0,300) : jenis;
+  if(!catatan){ showToast('❌ Tulis keterangan untuk pilihan Lainnya', false); return; }
   document.getElementById('modal-tambahan').style.display='none';
   showLoading('Mengirim...');
   try{
